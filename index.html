@@ -5212,6 +5212,7 @@ let planMode = 'days';    // 'days' (un mois, jour par jour), 'weeks' (13 semain
 const PLAN_WEEKS = 13;
 let planBrush = '1';      // valeur appliquée au clic : '1', 'h', 'q', 'z' ou '-' (effacer)
 let planSearch = '';
+let planSort = (() => { try { return localStorage.getItem('plan_sort') === 'name' ? 'name' : 'id'; } catch (e) { return 'id'; } })(); // tri des ouvriers : 'id' ou 'name'
 let planCat = [];         // filtre domaines des Timesheets (choix multiple, [] = tous)
 let planTs = '';          // filtre Timesheet (ID de carte, '' = toutes)
 let planSkill = '';       // filtre compétence ('' = toutes)
@@ -5681,9 +5682,10 @@ function planGroups() {
     groups.get(gid).rows.push(row);
   });
   const list = [...groups.values()];
-  // Ouvriers triés par numéro ID (ordre numérique : 2 < 10 < 100), puis par nom
-  list.forEach(g => g.rows.sort((a, b) => String(a.id || '').localeCompare(String(b.id || ''), undefined, { numeric: true, sensitivity: 'base' })
-    || String(a.name || '').localeCompare(String(b.name || ''))));
+  // Ouvriers triés par numéro ID (ordre numérique : 2 < 10 < 100) ou par nom, au choix (planSort)
+  const byId = (a, b) => String(a.id || '').localeCompare(String(b.id || ''), undefined, { numeric: true, sensitivity: 'base' });
+  const byName = (a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' });
+  list.forEach(g => g.rows.sort((a, b) => planSort === 'name' ? byName(a, b) || byId(a, b) : byId(a, b) || byName(a, b)));
   return list.sort((a, b) => a.rank - b.rank || a.tsNo.localeCompare(b.tsNo, undefined, { numeric: true }));
 }
 
@@ -5855,6 +5857,10 @@ function renderPlanning(force) {
         <button class="btn btn-outline" id="plan-scopes-btn" onclick="planShowScopes = !planShowScopes; renderPlanning(true);"></button>
         <span id="plan-brushes"></span>
         <input type="text" class="modal-select" style="width:170px; margin:0;" placeholder="🔍 Nom, ID, compétence..." value="${escapeHtml(planSearch)}" oninput="planSearch = this.value; renderPlanning(true);">
+        <select class="modal-select" style="width:auto; margin:0;" title="Ordre des ouvriers dans chaque Timesheet" onchange="planSort = this.value; try { localStorage.setItem('plan_sort', planSort); } catch (e) {} renderPlanning(true);">
+          <option value="id" ${planSort === 'id' ? 'selected' : ''}>Tri : ID</option>
+          <option value="name" ${planSort === 'name' ? 'selected' : ''}>Tri : Nom</option>
+        </select>
         <span id="plan-filters" style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;"></span>
         <span style="margin-left:auto; display:flex; gap:6px; flex-wrap:wrap;">
           <button class="btn btn-outline" id="plan-import-btn" onclick="importPlanningNames()"></button>
