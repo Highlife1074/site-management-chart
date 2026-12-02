@@ -5681,7 +5681,9 @@ function planGroups() {
     groups.get(gid).rows.push(row);
   });
   const list = [...groups.values()];
-  list.forEach(g => g.rows.sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''))));
+  // Ouvriers triés par numéro ID (ordre numérique : 2 < 10 < 100), puis par nom
+  list.forEach(g => g.rows.sort((a, b) => String(a.id || '').localeCompare(String(b.id || ''), undefined, { numeric: true, sensitivity: 'base' })
+    || String(a.name || '').localeCompare(String(b.name || ''))));
   return list.sort((a, b) => a.rank - b.rank || a.tsNo.localeCompare(b.tsNo, undefined, { numeric: true }));
 }
 
