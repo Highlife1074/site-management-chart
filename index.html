@@ -1333,12 +1333,12 @@ function cardPassesFilters(card) {
   const supName = String(card.name || '').trim() || 'Unknown';
   if (selectedManagersFilter.length > 0 && !selectedManagersFilter.includes(mgrName)) return false;
   if (selectedSupervisorsFilter.length > 0 && !selectedSupervisorsFilter.includes(supName)) return false;
-  if (currentFilter !== 'all' && currentFilter !== 'alpha' && cardCategory(card) !== currentFilter) return false;
+  if (currentFilter === 'cats' && selectedCatsFilter.length > 0 && !selectedCatsFilter.includes(cardCategory(card))) return false;
   return true;
 }
 function dashboardFiltersActive() {
   return selectedManagersFilter.length > 0 || selectedSupervisorsFilter.length > 0
-    || (currentFilter !== 'all' && currentFilter !== 'alpha');
+    || (currentFilter === 'cats' && selectedCatsFilter.length > 0);
 }
 
 // cards : Timesheets à compter (par défaut celles du tableau de bord ; une archive passe les siennes)
@@ -1471,6 +1471,7 @@ let planningNotes = ''; // Planning fin : hypothèses générales du planning (t
 let planningTsNotes = {}; // Planning fin : hypothèses par Timesheet { ID de Timesheet (ou N° TS) : texte }
 let planningBaseline = null; // Planning fin : référence figée { id (version), label, savedAt, by, count, locked } — locked = lecture seule
 let db = null, docRef = null, isSaving = false, currentFilter = 'all';
+let selectedCatsFilter = []; // domaines cochés (choix multiple) ; currentFilter = 'cats' quand la liste n'est pas vide
 let selectedManagersFilter = [];
 let selectedSupervisorsFilter = [];
 
@@ -1901,9 +1902,9 @@ function recalculateTotals() {
   const note = document.getElementById('payroll-filter-note');
   if (note) {
     const parts = [];
-    if (currentFilter !== 'all' && currentFilter !== 'alpha') {
-      const cat = CATEGORY_INFO.find(c => c.id === currentFilter);
-      parts.push(`Lot : ${cat ? cat.name : currentFilter}`);
+    if (currentFilter === 'cats' && selectedCatsFilter.length > 0) {
+      const names = selectedCatsFilter.map(id => { const cat = CATEGORY_INFO.find(c => c.id === id); return cat ? cat.name : id; });
+      parts.push(`Lot : ${names.join(', ')}`);
     }
     if (selectedManagersFilter.length) parts.push(`${selectedManagersFilter.length} manager(s)`);
     if (selectedSupervisorsFilter.length) parts.push(`${selectedSupervisorsFilter.length} superviseur(s)`);
@@ -2143,8 +2144,9 @@ function renderCategoryLayout() {
   });
 
   // Filtre actif : on le garde s'il existe encore (affiche / masque les sections)
-  if (currentFilter !== 'all' && currentFilter !== 'alpha' && !CATEGORY_INFO.some(c => c.id === currentFilter)) currentFilter = 'all';
-  setFilter(currentFilter);
+  selectedCatsFilter = selectedCatsFilter.filter(id => CATEGORY_INFO.some(c => c.id === id));
+  if (currentFilter === 'cats' && selectedCatsFilter.length === 0) currentFilter = 'all';
+  applyFilterView();
 }
 
 function renderFilterBar() {
@@ -2214,27 +2216,40 @@ window.populateMultiFilters = function() {
   updateMenu(menuSup, allSups, selectedSupervisorsFilter);
 };
 
+// Boutons de domaine : chaque clic coche / décoche un domaine (choix multiple).
+// TOUT AFFICHER et ALPHABÉTIQUE remettent le filtre de domaine à zéro.
 function setFilter(catId) {
-  currentFilter = catId;
+  if (catId === 'all' || catId === 'alpha') {
+    currentFilter = catId;
+    selectedCatsFilter = [];
+  } else {
+    const i = selectedCatsFilter.indexOf(catId);
+    if (i >= 0) selectedCatsFilter.splice(i, 1);
+    else selectedCatsFilter.push(catId);
+    currentFilter = selectedCatsFilter.length ? 'cats' : 'all';
+  }
+  applyFilterView();
+}
+
+// Met à jour les boutons actifs et les sections affichées, puis redessine les cartes
+function applyFilterView() {
   document.querySelectorAll('.filter-btn').forEach(btn => btn.classList.remove('active'));
-  document.getElementById(`filter-${catId}`).classList.add('active');
+  if (currentFilter === 'cats') {
+    selectedCatsFilter.forEach(id => { const b = document.getElementById(`filter-${id}`); if (b) b.classList.add('active'); });
+  } else {
+    const b = document.getElementById(`filter-${currentFilter}`);
+    if (b) b.classList.add('active');
+  }
 
   const alphaSection = document.getElementById('section-alpha');
-  if (catId === 'alpha') {
-    if (alphaSection) alphaSection.style.display = 'block';
-    CATEGORY_INFO.forEach(cat => {
-      const section = document.getElementById(`section-${cat.id}`);
-      if (section) section.style.display = 'none';
-    });
-    renderCards();
-  } else {
-    if (alphaSection) alphaSection.style.display = 'none';
-    CATEGORY_INFO.forEach(cat => {
-      const section = document.getElementById(`section-${cat.id}`);
-      if (section) section.style.display = (catId === 'all' || catId === cat.id) ? 'block' : 'none';
-    });
-    renderCards();
-  }
+  if (alphaSection) alphaSection.style.display = currentFilter === 'alpha' ? 'block' : 'none';
+  CATEGORY_INFO.forEach(cat => {
+    const section = document.getElementById(`section-${cat.id}`);
+    if (!section) return;
+    const show = currentFilter === 'all' || (currentFilter === 'cats' && selectedCatsFilter.includes(cat.id));
+    section.style.display = show ? 'block' : 'none';
+  });
+  renderCards();
 }
 
 function renderCompanySelects() {
@@ -2628,7 +2643,7 @@ function removeTask(cIdx, tIdx) {
 
 function addNewSupervisor() {
   if (!canEdit()) return;
-  const cat = CATEGORY_INFO.some(c => c.id === currentFilter) ? currentFilter : 'civil';
+  const cat = (currentFilter === 'cats' && selectedCatsFilter.length === 1) ? selectedCatsFilter[0] : 'civil';
   cardsData.unshift({
     id: uid('TS'),
     name: "NEW TIMESHEET",
