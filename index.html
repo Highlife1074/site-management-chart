@@ -1663,11 +1663,40 @@ function startFirebase() {
     docRef = db.collection(FIRESTORE_COLLECTION).doc(FIRESTORE_DOC);
     startProfilesSync();
 
-    docRef.onSnapshot((doc) => {
-      if (isSaving || _syncTimer) return; // on ne remplace pas une saisie en cours
+    docRef.onSnapshot(applyServerSnapshot, (err) => {
+      window._planDataReady = true;
+      document.getElementById("sync-dot").style.background = "#eab308";
+      document.getElementById("sync-text").innerText = "Mode local / Hors-ligne";
+    });
+  } catch (err) {
+    document.getElementById("sync-dot").style.background = "#eab308";
+    document.getElementById("sync-text").innerText = "Mode local actif";
+  }
+}
+
+// Valeurs telles que lues dans Firebase (JSON stable par champ) : on n'enregistre que ce qui a changé
+// localement, pour ne jamais réécrire avec une vieille copie ce qu'un autre utilisateur vient de modifier.
+let _serverJson = {};
+let _missedSnapshot = false;
+function stableJson(v) {
+  if (Array.isArray(v)) return '[' + v.map(x => x === undefined ? 'null' : stableJson(x)).join(',') + ']';
+  if (v && typeof v === 'object') return '{' + Object.keys(v).sort().filter(k => v[k] !== undefined).map(k => JSON.stringify(k) + ':' + stableJson(v[k])).join(',') + '}';
+  return JSON.stringify(v === undefined ? null : v);
+}
+// Après un enregistrement, relit Firebase si une mise à jour d'un autre utilisateur a été mise de côté
+function catchUpMissedSnapshot() {
+  if (!_missedSnapshot || !docRef || isSaving || _syncTimer) return;
+  _missedSnapshot = false;
+  docRef.get().then(applyServerSnapshot).catch(() => { _missedSnapshot = true; });
+}
+
+function applyServerSnapshot(doc) {
+      if (isSaving || _syncTimer) { _missedSnapshot = true; return; } // saisie en cours : on relira après l'enregistrement
       let statusText = "Connecté à Firebase";
       if (doc && doc.exists) {
         const data = doc.data();
+        _serverJson = {};
+        Object.keys(data).forEach(k => { if (k !== 'updatedAt') _serverJson[k] = stableJson(data[k]); });
         if (data.cardsData) cardsData = data.cardsData;
         const idsAdded = ensureCardIds();
         const liveIds = new Set(cardsData.map(c => c.id));
@@ -1721,15 +1750,6 @@ function startFirebase() {
       } else { syncToFirebase(); }
       document.getElementById("sync-dot").style.background = "#16a34a";
       document.getElementById("sync-text").innerText = statusText;
-    }, (err) => {
-      window._planDataReady = true;
-      document.getElementById("sync-dot").style.background = "#eab308";
-      document.getElementById("sync-text").innerText = "Mode local / Hors-ligne";
-    });
-  } catch (err) {
-    document.getElementById("sync-dot").style.background = "#eab308";
-    document.getElementById("sync-text").innerText = "Mode local actif";
-  }
 }
 
 // --- 3. FONCTIONS CLÉS & SYNCHRONISATION ---
@@ -1747,11 +1767,27 @@ function syncToFirebase() {
     updatedAt: firebase.firestore.FieldValue.serverTimestamp()
   };
   if (Array.isArray(planningRoster)) payload.planningRoster = planningRoster;
-  // mergeFields : chaque champ est remplacé en entier (une case effacée du planning l'est aussi dans Firebase)
+  // On n'envoie que les champs modifiés depuis la dernière lecture de Firebase : un enregistrement
+  // (ex. le planning) ne réécrit plus les Timesheets avec une copie éventuellement dépassée.
+  const sent = {};
+  Object.keys(payload).forEach(k => {
+    if (k === 'updatedAt') return;
+    const j = stableJson(payload[k]);
+    if (_serverJson[k] === j) delete payload[k];
+    else sent[k] = j;
+  });
+  if (Object.keys(sent).length === 0) {
+    isSaving = false;
+    document.getElementById("sync-text").innerText = "Connecté à Firebase";
+    catchUpMissedSnapshot();
+    return;
+  }
+  // mergeFields : chaque champ envoyé est remplacé en entier (une case effacée du planning l'est aussi dans Firebase)
   docRef.set(payload, { mergeFields: Object.keys(payload) }).then(() => {
+    Object.assign(_serverJson, sent);
     document.getElementById("sync-dot").style.background = "#16a34a";
     document.getElementById("sync-text").innerText = "Connecté à Firebase";
-    setTimeout(() => { isSaving = false; }, 300);
+    setTimeout(() => { isSaving = false; catchUpMissedSnapshot(); }, 300);
   }).catch((err) => {
     console.error("Firebase save error:", err);
     document.getElementById("sync-dot").style.background = "#eab308";
